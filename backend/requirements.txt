@@ -21,7 +21,7 @@ httpx==0.28.1
 
 # ── Data science (lightweight) ────────────────────────────────
 pandas==2.2.3                  # Pinned for stability
-numpy==1.26.4                  # Pinned for scikit-learn compatibility
+numpy==2.4.6                  # Pinned for scikit-learn compatibility
 scikit-learn==1.6.1            # Models trained with 1.6.1 — do NOT upgrade
 joblib==1.4.2
 rank-bm25==0.2.2               # BM25 lexical retrieval for hybrid search
