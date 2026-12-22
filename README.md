@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="https://github.com/chandu1234678/FactCheckAI/actions/workflows/ci.yml"><img src="https://github.com/chandu1234678/FactCheckAI/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
-  <img src="https://img.shields.io/badge/version-2.6.3-ffc53d?style=flat-square&labelColor=17171a" alt="Version 2.6.3"/>
+  <img src="https://img.shields.io/badge/version-2.6.5-ffc53d?style=flat-square&labelColor=17171a" alt="Version 2.6.5"/>
   <img src="https://img.shields.io/badge/accuracy-99%25-3dd68c?style=flat-square&labelColor=17171a" alt="99% accuracy on the evaluation set"/>
   <img src="https://img.shields.io/badge/license-Apache%202.0-a1a1aa?style=flat-square&labelColor=17171a" alt="Apache 2.0"/>
   <img src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge%20%C2%B7%20Brave-MV3-a1a1aa?style=flat-square&labelColor=17171a" alt="Chrome, Edge, Brave"/>
@@ -169,7 +169,7 @@ Classifier training data: LIAR (Wang, 2017), ISOT Fake News, FakeNewsNet (Shu et
   author  = {Bodapati Bharat Chandra},
   year    = {2026},
   url     = {https://github.com/chandu1234678/FactCheckAI},
-  version = {2.6.3},
+  version = {2.6.5},
   license = {Apache-2.0}
 }
 ```

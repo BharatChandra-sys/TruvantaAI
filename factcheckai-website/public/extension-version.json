@@ -1,17 +1,16 @@
 {
   "name": "TruvantaAI",
-  "version": "2.6.3",
-  "build_date": "2026-10-25",
+  "version": "2.6.5",
+  "build_date": "2026-12-22",
   "changes": [
-    "Sign-in required for checks; the card prompts to sign in and resumes automatically",
-    "Redesigned popup: neutral buttons, Truvanta logo, sentence-case labels, themed scrollbars",
-    "Fixed past chats opening empty; reopened chats show fact-check cards with sources",
-    "More free evidence sources: Google News, Bing News, PubMed, Bing web (low trust)",
-    "Never guesses from memory: no sources gives an honest 'Uncertain'"
+    "A few free checks before you sign in; sign in only when they run out",
+    "Text that isn't a claim (a link, a greeting, an open question) gets a short explanation instead of a verdict",
+    "The card says when the server is waking up, instead of looking stuck",
+    "Corrections you report now count toward training only when several accounts agree"
   ],
   "backend_url": "https://factcheckai-coq3.onrender.com",
   "website_url": "https://factcheckaisix.vercel.app",
-  "download_url": "https://factcheckaisix.vercel.app/truvanta-v2.6.3.zip",
+  "download_url": "https://factcheckaisix.vercel.app/truvanta-v2.6.5.zip",
   "branding": {
     "name": "TruvantaAI",
     "tagline": "Real-time fake news detection powered by AI",

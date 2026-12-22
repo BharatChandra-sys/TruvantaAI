@@ -8,7 +8,7 @@ A Chrome MV3 extension that fact-checks selected text. It talks to a FastAPI bac
 ## Top-level layout
 | Path | What | Notes |
 |---|---|---|
-| `extension/` | MV3 extension, vanilla JS, v2.6.4 | **Main work area** |
+| `extension/` | MV3 extension, vanilla JS, v2.6.5 | **Main work area** |
 | `backend/` | FastAPI, Python 3.11.9 | Render free tier (512 MB), Neon Postgres + pgvector |
 | `factcheckai-website/` | Next.js 16 / React 19 / Tailwind 4 / three.js | Vercel. Has its own `AGENTS.md`: Next 16 has breaking changes, so read `node_modules/next/dist/docs/` before editing |
 | `ml-servers/` | HF Space ensemble (`huggingface-ensemble/`), `oracle-deberta/` | Separate deploys |
