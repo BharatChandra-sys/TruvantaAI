@@ -1,29 +1,29 @@
 # ── Core web framework ────────────────────────────────────────
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
+fastapi==0.168.3
+uvicorn[standard]==0.58.0
 gunicorn==23.0.0
-python-dotenv==1.1.0
-python-multipart==0.0.20
+python-dotenv==1.2.4
+python-multipart==0.0.37
 
 # ── Data validation ───────────────────────────────────────────
-pydantic[email]==2.10.6
+pydantic[email]==2.14.4
 
 # ── Database ──────────────────────────────────────────────────
-sqlalchemy==2.0.40
-alembic==1.15.2
-psycopg2-binary==2.9.10
-pgvector==0.3.6                # Vector similarity search in PostgreSQL
+sqlalchemy==2.1.10
+alembic==1.20.1
+psycopg2-binary==2.9.13
+pgvector==0.5.1                # Vector similarity search in PostgreSQL
 
 # ── System / utilities ────────────────────────────────────────
-psutil==7.0.0
-requests==2.32.3
-httpx==0.28.1
+psutil==7.2.2
+requests==2.34.2
+httpx==0.29.0
 
 # ── Data science (lightweight) ────────────────────────────────
 pandas==2.2.3                  # Pinned for stability
 numpy==1.26.4                  # Pinned for scikit-learn compatibility
-scikit-learn==1.6.1            # Models trained with 1.6.1 — do NOT upgrade
-joblib==1.4.2
+scikit-learn==1.9.1            # Models trained with 1.6.1 — do NOT upgrade
+joblib==1.6.0
 rank-bm25==0.2.2               # BM25 lexical retrieval for hybrid search
 # fastembed==0.9.1             # optional: EMBEDDINGS_BACKEND=local (~180 MB RAM); default is Gemini embeddings.
 #                              # Also turns on the local cross-encoder reranker (+~100 MB; RERANKER_BACKEND=off to skip)
@@ -32,13 +32,13 @@ rank-bm25==0.2.2               # BM25 lexical retrieval for hybrid search
 langdetect==1.0.9
 
 # ── Auth ──────────────────────────────────────────────────────
-python-jose[cryptography]==3.4.0
+python-jose[cryptography]==3.5.0
 bcrypt==4.1.3
-google-auth==2.40.1
-google-auth-oauthlib==1.2.1
+google-auth==2.63.7
+google-auth-oauthlib==1.6.0
 
 # ── AI / LLM clients ─────────────────────────────────────────
-google-generativeai==0.8.5
+google-generativeai==0.8.6
 groq==0.25.0
 cerebras-cloud-sdk==1.29.0
 openai==1.78.0
@@ -50,14 +50,14 @@ gradio-client==1.4.3           # For calling HuggingFace Gradio Spaces
 
 # ── Caching ───────────────────────────────────────────────────
 redis==5.2.1
-hiredis==3.1.1
+hiredis==3.5.0
 
 # ── Monitoring ────────────────────────────────────────────────
-prometheus-client==0.21.1
+prometheus-client==0.27.0
 
 # ── PDF / DOCX parsing (/upload endpoint) ────────────────────
-pdfplumber==0.11.4
-python-docx==1.1.2
+pdfplumber==0.11.11
+python-docx==1.2.0
 
 # ── Social graph (OPTIONAL — only if SOCIAL_GRAPH_ENABLED=true) ───────
 # praw==7.8.1
