@@ -366,7 +366,11 @@ jobs:
 
   deploy:
     name: Deploy backend to Render
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Explicit: without it GitHub skips this job because an upstream job
+    # (dependency review, PR-only) was skipped, even when CI passed.
+    if: >
+      !cancelled() && needs.ci-passed.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [ci-passed]
     runs-on: ubuntu-latest
     timeout-minutes: 35
