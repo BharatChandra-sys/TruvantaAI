@@ -918,6 +918,7 @@
           case "early": on.early?.(data); break;
           case "judging": on.judging?.(data.count || 0); break;
           case "verdict": finish(resolve, data); break;
+          case "not_claim": finish(resolve, { notClaim: true, reason: data?.reason }); break;
           case "error": finish(reject, new Error(data?.message || "The check failed. Try again in a moment.")); break;
           case "http_error":
             if (status === 404 || status === 405) finish(reject, new StreamUnavailable());
@@ -1016,8 +1017,22 @@
     }
   }
 
+  // Shown instead of a result when the text isn't something that can be fact-checked.
+  function renderNotClaim(reason) {
+    const box = resultEl();
+    if (!box || !card) return;
+    clearTimers();
+    setMeta("");
+    box.innerHTML = "";
+    box.appendChild(el("div", "fade signin",
+      "")).append(
+      el("p", "signin-title", "Not a factual claim"),
+      el("p", "signin-text", reason || "Select a statement you want checked."),
+    );
+  }
+
   // Shown instead of a result when the user isn't signed in (or their session expired).
-  function renderSignIn(expired = false) {
+  function renderSignIn(mode = "") {
     const box = resultEl();
     if (!box || !card) return;
     clearTimers();
@@ -1026,9 +1041,11 @@
     box.innerHTML = "";
     const wrap = el("div", "fade signin");
     wrap.append(
-      el("p", "signin-title", expired ? "Your session has expired" : "Sign in to check claims"),
-      el("p", "signin-text", "Truvanta checks claims against live sources and shows its evidence. "
-        + "It's free; you just need an account."),
+      el("p", "signin-title", mode === "expired" ? "Your session has expired"
+        : mode === "trial" ? "You've used your free checks" : "Sign in to check claims"),
+      el("p", "signin-text", mode === "trial"
+        ? "Create a free account to keep checking. It takes a few seconds, and this check will run as soon as you're in."
+        : "Truvanta checks claims against live sources and shows its evidence. It's free; you just need an account."),
     );
     const btn = el("button", "signin-btn", "Sign in");
     btn.addEventListener("click", () => {
@@ -1048,16 +1065,20 @@
   async function runCheck() {
     const current = card;
     if (!current) return;
-    if (!(await signedIn())) {
-      if (card === current) renderSignIn();
-      return;
-    }
+    // No sign-in gate here: visitors get a few free checks, and the server
+    // answers 401 once they are used up (handled below).
     current.awaitingLogin = false;
     current.busy = true;
     current.early = null;
     current.liveUrls = null;
     renderScanning();
     setMeta("checking…");
+    // The server sleeps when idle. If nothing has come back after a few seconds,
+    // say so, so a slow first check doesn't look like a broken one.
+    let heard = false;
+    const wakeTimer = setTimeout(() => {
+      if (!heard && card === current) setScanLabel("Waking the server… the first check after a break can take up to a minute");
+    }, 4000);
     try {
       let data;
       try {
@@ -1067,6 +1088,10 @@
           early: e => card === current && liveEarly(e),
           judging: n => card === current && setScanLabel(n ? `Reading ${n} source${n === 1 ? "" : "s"}` : "Weighing the evidence"),
         };
+        for (const name of Object.keys(on)) {
+          const handler = on[name];
+          on[name] = (...args) => { heard = true; clearTimeout(wakeTimer); return handler(...args); };
+        }
         // A sleeping backend can take longer to wake than one request may wait.
         // By the second try it is up, so retry once instead of showing an error.
         const stream = streamCheck(current, current.text, on).catch(err => {
@@ -1080,6 +1105,7 @@
         [data] = await Promise.all([postMessage(current.text, [], true), wait(MIN_SCAN_MS)]);
       }
       if (card !== current) return;
+      if (data?.notClaim) { renderNotClaim(data.reason); return; }
       if (data) {
         cache.set(current.text, data);
         if (cache.size > 30) cache.delete(cache.keys().next().value);
@@ -1087,9 +1113,10 @@
       renderResult(data || {});
     } catch (err) {
       if (card !== current) return;
-      if (err instanceof NotSignedIn) renderSignIn(true);
+      if (err instanceof NotSignedIn) renderSignIn((await signedIn()) ? "expired" : "trial");
       else renderError(err.message, () => runCheck());
     } finally {
+      clearTimeout(wakeTimer);
       if (card === current) current.busy = false;
     }
   }

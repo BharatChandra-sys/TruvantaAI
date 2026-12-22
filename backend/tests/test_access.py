@@ -10,7 +10,6 @@ from app.middleware import _get_limit
 
 @pytest.mark.parametrize("method,path", [
     ("post", "/message"),
-    ("post", "/check/stream"),
     ("post", "/explain"),
     ("post", "/audio/verify"),
     ("get", "/viral/dashboard"),

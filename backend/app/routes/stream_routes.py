@@ -27,10 +27,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from app.auth import get_current_user_id
+from app import trial
+from app.analysis.claim_gate import not_a_claim_reason
+from app.auth import get_current_user_id, optional_security
+from app.middleware import _client_ip
 from app.cache import cache
 from app.schemas import MessageRequest
 
@@ -315,14 +320,34 @@ def _run(claim: str, user_id, fresh: bool = False):
         yield _sse("error", {"message": "The check failed. Try again in a moment."})
 
 
+def _user_or_none(credentials=Depends(optional_security)) -> Optional[int]:
+    """The signed-in user's id, or None for a visitor with no token. A token that
+    is present but invalid or expired is still refused, never treated as a visitor."""
+    return None if credentials is None else get_current_user_id(credentials)
+
+
+def _stream_headers() -> dict:
+    return {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
 @router.post("/check/stream")
-def check_stream(req: MessageRequest, user_id: int = Depends(get_current_user_id)):
-    """Signed-in users only: checks use free-tier quotas that must not be open to anyone."""
+def check_stream(req: MessageRequest, request: Request, user_id: Optional[int] = Depends(_user_or_none)):
+    """Signed-in users, plus a few trial checks for visitors (see app/trial.py).
+
+    Text that is clearly not a claim gets a short explanation instead of a
+    verdict, before any search or model call and without using a trial check.
+    """
     claim = req.message.strip()
     if len(claim) > 2000:
         raise HTTPException(status_code=400, detail="Message too long (max 2000 characters)")
+    reason = not_a_claim_reason(claim)
+    if reason:
+        return StreamingResponse(iter([_sse("not_claim", {"reason": reason}), _sse("done", {"ms": 0})]),
+                                 media_type="text/event-stream", headers=_stream_headers())
+    if user_id is None and not trial.take(_client_ip(request)):
+        raise HTTPException(status_code=401, detail="free_checks_used")
     return StreamingResponse(
-        _run(claim, user_id, fresh=req.fresh and ALLOW_FRESH),
+        _run(claim, user_id, fresh=req.fresh and ALLOW_FRESH and user_id is not None),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=_stream_headers(),
     )

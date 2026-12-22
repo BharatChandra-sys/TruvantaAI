@@ -20,7 +20,7 @@
 <p align="center">
   <a href="https://github.com/chandu1234678/FactCheckAI/actions/workflows/ci.yml"><img src="https://github.com/chandu1234678/FactCheckAI/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <img src="https://img.shields.io/badge/version-2.6.3-ffc53d?style=flat-square&labelColor=17171a" alt="Version 2.6.3"/>
-  <img src="https://img.shields.io/badge/accuracy-{{ACC_BADGE}}25-3dd68c?style=flat-square&labelColor=17171a" alt="{{ACC}}% accuracy on the evaluation set"/>
+  <img src="https://img.shields.io/badge/accuracy-99%25-3dd68c?style=flat-square&labelColor=17171a" alt="99% accuracy on the evaluation set"/>
   <img src="https://img.shields.io/badge/license-Apache%202.0-a1a1aa?style=flat-square&labelColor=17171a" alt="Apache 2.0"/>
   <img src="https://img.shields.io/badge/Chrome%20%C2%B7%20Edge%20%C2%B7%20Brave-MV3-a1a1aa?style=flat-square&labelColor=17171a" alt="Chrome, Edge, Brave"/>
 </p>
@@ -35,24 +35,33 @@ Truvanta is a browser extension that fact-checks what you read, where you read i
 
 ## Measured, not claimed
 
-Every number below comes from [`backend/eval/run_eval.py`](backend/eval/run_eval.py), which sends {{N}} labelled claims through the same streaming endpoint the card uses and records what a user would see. Measured on {{DATE}}, one claim at a time, fresh cache.
+Every number below comes from [`backend/eval/run_eval.py`](backend/eval/run_eval.py), which sends 104 labelled claims through the same streaming endpoint the card uses and records what a user would see. Measured on 26 October 2026, one claim at a time, fresh cache.
 
 | | |
 |---|---|
-| **Accuracy when it gives a verdict** | **{{ACC}}%** |
-| Says Uncertain | {{UNC}}% |
-| Wrong verdict | {{WRONG}}% |
-| Found sources | {{SRC}}% |
-| Matched a published fact-check | {{FC}}% |
-| First source in the card, median (p95) | {{FS50}} s ({{FS95}} s) |
-| Verdict, median (p95) | {{V50}} s ({{V95}} s) |
+| **Accuracy when it gives a verdict** | **99%** |
+| Says Uncertain | 1% |
+| Wrong verdict | 1% |
+| Found sources | 100% |
+| Matched a published fact-check | 35% |
+| First source in the card, median (p95) | 0.6 s (1.2 s) |
+| Verdict, median (p95) | 3.5 s (4.8 s) |
 
 <details>
 <summary>By topic, and what the set does and doesn't cover</summary>
 
-{{TOPICS}}
+| Topic | Claims | Correct | Uncertain |
+|---|---|---|---|
+| Science | 25 | 24 | 0 |
+| Health | 20 | 19 | 1 |
+| Geography | 16 | 16 | 0 |
+| Technology | 14 | 14 | 0 |
+| History | 12 | 12 | 0 |
+| Politics | 7 | 7 | 0 |
+| Climate | 6 | 6 | 0 |
+| Economics | 4 | 4 | 0 |
 
-The set is balanced between true and false claims across health, science, history, geography, technology, climate, economics and politics, and limited to settled facts so the labels aren't arguable. It does not yet cover breaking news, non-English claims or claims about specific people, which are harder; [adding claims](CONTRIBUTING.md#good-places-to-start) is one of the most useful contributions. A wrong verdict is counted as worse than "Uncertain": changes that raise accuracy by guessing more are rejected.
+The set is balanced between true and false claims across health, science, history, geography, technology, climate, economics and politics, and limited to settled facts so the labels aren't arguable. It does not yet cover breaking news, non-English claims or claims about specific people, which are harder; [adding claims](CONTRIBUTING.md#good-places-to-start) is one of the most useful contributions. So treat 99% as how it does on well-documented claims, not as a promise for breaking news or obscure ones. Wrong is 1 claim out of 104, so the real error rate has a wide margin. A wrong verdict is counted as worse than "Uncertain": changes that raise accuracy by guessing more are rejected.
 
 Reproduce it:
 
@@ -68,7 +77,13 @@ python eval/run_eval.py               # in another; --limit 20 for a quick run
 
 Real output from the evaluation run, unedited:
 
-{{EXAMPLES}}
+**Claim:** "The Great Wall of China is visible from the Moon with the naked eye." → **False**, 97% confidence, 2.5 s. Sources: Snopes, Science Focus and others.
+> Multiple reputable fact-checking and scientific sources state that the Great Wall cannot be seen from the Moon with the naked eye. Astronaut testimonies and observations from low Earth orbit confirm the wall is not visible from that distance, let alone from the Moon. Therefore the claim is false.
+
+**Claim:** "The MMR vaccine does not cause autism." → **True**, 97% confidence, 3.7 s. Sources: AFP Fact Check, FactCheck.org, Africa Check.
+> Multiple fact-checks and scientific reviews find no evidence that the MMR vaccine causes autism. Peer-reviewed studies and health agency statements consistently report no association between MMR and autism.
+
+**The one wrong verdict in the run:** "There is no gravity on the International Space Station." was marked **True** when it is false. Astronauts float because they are in free fall, not because gravity is absent. It is the kind of mistake the set exists to catch, and it is why a wrong verdict counts as worse than "Uncertain".
 
 ## How a check works
 

@@ -51,7 +51,10 @@ event: done       data: {"ms": 3480}
 | `judging` | Search finished | `count` passages go to the model |
 | `verdict` | Final | `verdict` is `real`, `fake` or `uncertain`; `cached: true` on a repeat check |
 | `done` | Last | Total time in ms |
+| `not_claim` | Instead of everything above | The text isn't something to fact-check (a link, a greeting, an open question). `reason` is a message to show. Nothing was searched and no trial check was used |
 | `error` | On failure | A user-facing message |
+
+Sign in with `Authorization: Bearer`. Visitors with no token get a few free trial checks (3 per address and 150 in total per UTC day by default); after that the endpoint answers `401` with `{"detail": "free_checks_used"}`. A token that is present but invalid is always refused.
 
 Each item in `evidence_articles` carries `url`, `title`, `source`, `stance` (`support`, `contradict`, `neutral`), `cited`, `kind`, `rating`, `published` and `low_trust`. The numbers in the explanation's `[n]` citations are 1-based indexes into this list.
 
