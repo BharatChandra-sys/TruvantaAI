@@ -212,6 +212,7 @@ def submit_review(
             predicted  = claim.verdict,
             actual     = review.verdict,
             confidence = review.confidence or claim.confidence,
+            source     = "user",
         )
         db.add(feedback)
         logger.info("New review claim %d by user %d: %s → %s",
@@ -219,27 +220,21 @@ def submit_review(
 
     db.commit()
 
-    # Check if this is a viral claim — if so, trigger immediate retraining
     velocity = db.query(VelocityRecord).filter(
         VelocityRecord.claim_hash == claim.claim_hash
     ).order_by(desc(VelocityRecord.created_at)).first()
 
     is_viral_claim = velocity and (velocity.is_viral or velocity.is_trending)
 
-    if is_viral_claim:
-        # Immediate background retrain for viral misinformation
-        logger.info("Viral claim reviewed — triggering immediate retraining")
-        background_tasks.add_task(_trigger_retrain_for_viral, db, claim.claim_text, review.verdict)
-        retrain_triggered = True
-    else:
-        # Normal threshold-based retrain check
-        try:
-            from app.analysis.continuous_learning import maybe_retrain
-            retrain_status = maybe_retrain(db)
-            retrain_triggered = retrain_status.get("triggered", False)
-        except Exception as e:
-            logger.debug("Continuous learning check failed: %s", e)
-            retrain_triggered = False
+    # One review never retrains the model on its own, viral claim or not:
+    # training only uses claims several accounts agree on (feedback_trust.py).
+    try:
+        from app.analysis.continuous_learning import maybe_retrain
+        retrain_status = maybe_retrain(db)
+        retrain_triggered = retrain_status.get("triggered", False)
+    except Exception as e:
+        logger.debug("Continuous learning check failed: %s", e)
+        retrain_triggered = False
 
     # WebSocket notification — use BackgroundTasks to avoid asyncio.create_task in sync context
     background_tasks.add_task(_notify_review_update)
@@ -264,33 +259,6 @@ def _notify_review_update():
         loop.close()
     except Exception as e:
         logger.debug("WebSocket notify failed: %s", e)
-
-
-def _trigger_retrain_for_viral(db, claim_text: str, correct_verdict: str):
-    """
-    Background task: immediately retrain when a viral claim is corrected.
-    Adds the correction with high weight and runs retrain_from_feedback.py.
-    """
-    import threading
-    from app.analysis.continuous_learning import _run_retrain
-    from app.models import UserFeedback
-    from sqlalchemy import func
-
-    try:
-        feedback_count = db.query(func.count(UserFeedback.id)).filter(
-            UserFeedback.predicted != UserFeedback.actual
-        ).scalar() or 0
-
-        logger.info("Viral claim retrain: %d total corrections, triggering now", feedback_count)
-        thread = threading.Thread(
-            target=_run_retrain,
-            args=(feedback_count,),
-            daemon=True,
-            name="viral-retrain",
-        )
-        thread.start()
-    except Exception as e:
-        logger.error("Viral retrain trigger failed: %s", e)
 
 
 @router.post("/collect-training-data")
@@ -323,6 +291,7 @@ def collect_training_data(
                 predicted  = "uncertain",
                 actual     = verdict,
                 confidence = 0.8,
+                source     = "legacy",   # the caller picks the topic, so these never train the model
             )
             db.add(fb)
             added += 1

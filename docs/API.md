@@ -75,7 +75,7 @@ curl -X POST $API/message \
 | `GET /health` | Liveness |
 | `GET /history/sessions` | The signed-in user's chats |
 | `GET /history/sessions/{id}/messages` | Messages in one chat, including fact-check cards |
-| `POST /feedback` | A user's correction to a verdict; feeds continuous learning |
+| `POST /feedback` | A signed-in user's correction to a verdict. One vote per account per claim, 30 new corrections per day. It only reaches training once at least 3 separate accounts agree on the claim |
 
 ## Rate limits
 

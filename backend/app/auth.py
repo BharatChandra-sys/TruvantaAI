@@ -206,6 +206,19 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
 
 
+def admin_emails() -> set:
+    """Admin accounts, from ADMIN_EMAILS (comma-separated). Read on every call."""
+    return {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+
+
+def require_admin(user: User = Depends(get_current_user)) -> User:
+    """Only accounts listed in ADMIN_EMAILS. With the variable unset nobody is
+    an admin, so a missing setting locks the routes instead of opening them."""
+    if (user.email or "").lower() not in admin_emails():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
+    return user
+
+
 def create_token(user_id: int) -> str:
     """Create a JWT token for a user"""
     return create_access_token(data={"sub": str(user_id)})

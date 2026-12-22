@@ -76,13 +76,20 @@ def _get_limit(path: str):
 
 
 def _caller(request: Request, path: str) -> str:
-    """Who to count a request against: the signed-in user's token when there is
-    one, otherwise the IP. X-Forwarded-For can be set by the client, so a token
-    is the stronger key. Sign-in routes always count by IP: a made-up token must
-    not buy extra login attempts."""
+    """Who to count a request against: the signed-in account when the token is
+    valid, otherwise the IP. The token's signature is checked, because keying
+    on the raw header would let a caller get a fresh allowance on every request
+    by sending a made-up one. Sign-in routes always count by IP. X-Forwarded-For
+    can be set by the client, which is why a verified account is the stronger key."""
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer ") and not path.startswith("/auth"):
-        return "t:" + hashlib.sha256(auth.encode()).hexdigest()[:16]
+        try:
+            from app.auth import decode_token
+            sub = decode_token(auth[7:].strip()).get("sub")
+            if sub is not None:
+                return f"u:{sub}"
+        except Exception:
+            pass    # invalid or expired: counted like an anonymous caller
     return _client_ip(request)
 
 

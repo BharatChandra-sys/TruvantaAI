@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Project: TruvantaAI � https://github.com/BharatChandra-sys/fake-news-extension
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from typing import Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -36,10 +36,13 @@ router = APIRouter()
 
 
 class FeedbackRequest(BaseModel):
-    claim_text: str
-    predicted: str
-    actual: str
-    confidence: Optional[float] = None
+    claim_text: str = Field(min_length=10, max_length=1000)
+    predicted: str = Field(max_length=16)
+    actual: str = Field(max_length=16)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+
+
+_FEEDBACK_PER_DAY = 30   # new corrections one account may file per day
 
 
 @router.get("/credibility")
@@ -85,24 +88,52 @@ def submit_feedback(
     req: FeedbackRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    user: Optional[User] = Depends(get_current_user_optional),
+    user: User = Depends(get_current_user),
 ):
-    """Store user correction for future retraining."""
+    """Store a signed-in user's correction.
+
+    Signed-in only, one vote per account per claim (a repeat vote replaces the
+    old one) and a daily cap per account. A single account can never change
+    the model: training only uses claims several accounts agree on
+    (analysis/feedback_trust.py).
+    """
+    from datetime import datetime, timedelta
     from app.models import UserFeedback
     if req.actual not in ("fake", "real"):
         raise HTTPException(status_code=400, detail="actual must be 'fake' or 'real'")
-    fb = UserFeedback(
-        user_id    = user.id if user else None,
-        claim_text = req.claim_text[:1000],
-        predicted  = req.predicted,
-        actual     = req.actual,
-        confidence = req.confidence,
-    )
-    db.add(fb)
+    predicted = req.predicted.strip().lower()
+    if predicted not in ("fake", "real", "uncertain"):
+        raise HTTPException(status_code=400, detail="predicted must be 'fake', 'real' or 'uncertain'")
+    claim_text = req.claim_text.strip()
+
+    existing = db.query(UserFeedback).filter(
+        UserFeedback.user_id == user.id,
+        UserFeedback.claim_text == claim_text,
+    ).first()
+    if existing:
+        existing.actual     = req.actual
+        existing.predicted  = predicted
+        existing.confidence = req.confidence
+        existing.source     = "user"
+        existing.created_at = datetime.utcnow()
+    else:
+        today = db.query(UserFeedback).filter(
+            UserFeedback.user_id == user.id,
+            UserFeedback.created_at >= datetime.utcnow() - timedelta(days=1),
+        ).count()
+        if today >= _FEEDBACK_PER_DAY:
+            raise HTTPException(status_code=429, detail="Daily feedback limit reached. Try again tomorrow.")
+        db.add(UserFeedback(
+            user_id    = user.id,
+            claim_text = claim_text,
+            predicted  = predicted,
+            actual     = req.actual,
+            confidence = req.confidence,
+            source     = "user",
+        ))
     db.commit()
 
-    logger.info("Feedback: predicted=%s actual=%s conf=%.2f",
-                req.predicted, req.actual, req.confidence or 0)
+    logger.info("Feedback: predicted=%s actual=%s user=%s", predicted, req.actual, user.id)
 
     # Non-blocking: retrain check runs after response is returned
     def _check_retrain():

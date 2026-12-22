@@ -93,30 +93,49 @@ def _load_training_frames() -> list:
 
 
 def load_feedback() -> pd.DataFrame:
+    """Corrections that are allowed to train: our own collection plus claims
+    several separate accounts agree on (see app/analysis/feedback_trust.py)."""
+    from app.analysis.feedback_trust import trusted_corrections
     db = SessionLocal()
     try:
-        rows = db.query(UserFeedback).filter(
-            UserFeedback.predicted != UserFeedback.actual
-        ).all()
-        if not rows:
-            print("[INFO] No feedback corrections found in DB.")
-            return pd.DataFrame()
         data = []
-        for r in rows:
-            if r.claim_text and r.actual in ("fake", "real"):
-                # Strip the dedup hash prefix if present: "[abc123] actual text"
-                text = r.claim_text
-                if text.startswith("[") and "] " in text[:20]:
-                    text = text[text.index("] ") + 2:]
-                data.append({
-                    "combined": text,
-                    "label":    1 if r.actual == "fake" else 0,
-                    "source":   "feedback",
-                })
-        print(f"[OK] Loaded {len(data)} feedback corrections from DB")
+        for r in trusted_corrections(db):
+            text = r["text"]
+            # Strip the dedup hash prefix if present: "[abc123] actual text"
+            if text.startswith("[") and "] " in text[:20]:
+                text = text[text.index("] ") + 2:]
+            data.append({"combined": text, "label": r["label"], "source": "feedback"})
+        if not data:
+            print("[INFO] No trusted feedback corrections found in DB.")
+            return pd.DataFrame()
+        print(f"[OK] Loaded {len(data)} trusted feedback corrections from DB")
         return pd.DataFrame(data)
     finally:
         db.close()
+
+
+HOLDOUT_PATH = os.path.join(os.path.dirname(TRAIN_DIR), "eval", "claims.jsonl")
+MAX_HOLDOUT_DROP = 0.02
+
+
+def _holdout_accuracy(model, vectorizer):
+    """Accuracy on the hand-labelled claims in eval/claims.jsonl, which no
+    feedback row can touch. None when the file is missing."""
+    if not os.path.exists(HOLDOUT_PATH):
+        return None
+    texts, labels = [], []
+    with open(HOLDOUT_PATH, encoding="utf-8") as fp:
+        for line in fp:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if row.get("label") in ("fake", "real"):
+                texts.append(row["claim"])
+                labels.append(1 if row["label"] == "fake" else 0)
+    if not texts:
+        return None
+    return accuracy_score(labels, model.predict(vectorizer.transform(texts)))
 
 
 def main():
@@ -184,7 +203,22 @@ def main():
         print(f"[SKIP] New F1 ({f1:.4f}) worse than current ({old_f1:.4f}). Rejecting.")
         return
 
-    joblib.dump(calibrated, os.path.join(DATA_DIR, "model.joblib"))
+    # Second gate: the random split above shares its data with training, so
+    # poisoned rows can still score well on it. Hand-labelled claims can't be poisoned.
+    model_path = os.path.join(DATA_DIR, "model.joblib")
+    new_hold = _holdout_accuracy(calibrated, vectorizer)
+    if new_hold is not None and os.path.exists(model_path):
+        try:
+            old_hold = _holdout_accuracy(joblib.load(model_path), vectorizer)
+        except Exception:
+            old_hold = None
+        print(f"[INFO] Hand-labelled holdout accuracy: new {new_hold:.4f} | current "
+              f"{'n/a' if old_hold is None else f'{old_hold:.4f}'}")
+        if old_hold is not None and new_hold < old_hold - MAX_HOLDOUT_DROP:
+            print("[SKIP] New model is worse on the hand-labelled holdout. Rejecting.")
+            return
+
+    joblib.dump(calibrated, model_path)
     version_info = {
         "version":  datetime.utcnow().strftime("v%Y%m%d_%H%M") + "_feedback",
         "samples":  len(df),

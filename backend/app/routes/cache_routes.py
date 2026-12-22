@@ -14,23 +14,12 @@ import logging
 import os
 
 from app.cache import cache, invalidate_model_cache, invalidate_claim_cache
-from app.auth import get_current_user
+from app.auth import get_current_user, require_admin
 from app.models import User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/cache", tags=["cache"])
-
-# Admin emails from env — comma-separated
-_ADMIN_EMAILS = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
-
-
-def _require_admin(user: User = Depends(get_current_user)) -> User:
-    """Allow only admin emails to call destructive cache operations."""
-    if _ADMIN_EMAILS and user.email.lower() not in _ADMIN_EMAILS:
-        raise HTTPException(status_code=403, detail="Admin access required")
-    return user
-
 
 @router.get("/stats")
 async def get_cache_stats(user: User = Depends(get_current_user)) -> Dict[str, Any]:
@@ -41,7 +30,7 @@ async def get_cache_stats(user: User = Depends(get_current_user)) -> Dict[str, A
 @router.post("/invalidate/model/{model_version}")
 async def invalidate_model(
     model_version: str,
-    user: User = Depends(_require_admin)
+    user: User = Depends(require_admin)
 ):
     """
     Invalidate all caches for a specific model version.
@@ -66,7 +55,7 @@ async def invalidate_model(
 @router.post("/invalidate/claim")
 async def invalidate_claim(
     claim_text: str,
-    user: User = Depends(_require_admin)
+    user: User = Depends(require_admin)
 ):
     """
     Invalidate cache for a specific claim.
@@ -89,7 +78,7 @@ async def invalidate_claim(
 
 
 @router.delete("/clear")
-async def clear_cache(user: User = Depends(_require_admin)):
+async def clear_cache(user: User = Depends(require_admin)):
     """
     Clear all cache entries.
     

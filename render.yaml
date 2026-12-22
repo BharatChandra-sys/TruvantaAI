@@ -24,6 +24,8 @@ services:
       # ── Security ──────────────────────────────────────────────
       - key: JWT_SECRET
         generateValue: true           # Render auto-generates secure random value
+      - key: ADMIN_EMAILS             # comma-separated; only these accounts may use /cache and /ab admin routes
+        sync: false
 
       # ── Database — Neon PostgreSQL (free tier) ────────────────
       # Get from: neon.tech → your project → Connection string

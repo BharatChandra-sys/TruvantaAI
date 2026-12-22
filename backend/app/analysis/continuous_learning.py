@@ -126,11 +126,8 @@ def maybe_retrain(db) -> dict:
     Returns status dict for logging.
     """
     try:
-        from app.models import UserFeedback
-        from sqlalchemy import func
-        feedback_count = db.query(func.count(UserFeedback.id)).filter(
-            UserFeedback.predicted != UserFeedback.actual
-        ).scalar() or 0
+        from app.analysis.feedback_trust import trusted_count
+        feedback_count = trusted_count(db)
 
         should, reason = _should_retrain(feedback_count)
 
@@ -214,6 +211,7 @@ def _run_data_collection(db_factory):
                                 predicted  = "uncertain",
                                 actual     = verdict,
                                 confidence = 0.75,
+                                source     = "system",
                             ))
                             added += 1
 
@@ -238,11 +236,8 @@ def _run_data_collection(db_factory):
             # Use a fresh DB session for retrain check
             db2 = db_factory()
             try:
-                from app.models import UserFeedback
-                from sqlalchemy import func
-                count = db2.query(func.count(UserFeedback.id)).filter(
-                    UserFeedback.predicted != UserFeedback.actual
-                ).scalar() or 0
+                from app.analysis.feedback_trust import trusted_count
+                count = trusted_count(db2)
                 should, reason = _should_retrain(count)
                 if should and not _is_retraining:
                     thread = threading.Thread(

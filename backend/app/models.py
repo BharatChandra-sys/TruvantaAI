@@ -122,6 +122,10 @@ class UserFeedback(Base):
     predicted   = Column(String, nullable=False)
     actual      = Column(String, nullable=False)
     confidence  = Column(Float, nullable=True)
+    # Where the row came from. Only "system" rows (our own news collection) and
+    # corroborated "user" rows ever reach training; "legacy" rows are old
+    # anonymous submissions that can't be trusted. See analysis/feedback_trust.py.
+    source      = Column(String(16), nullable=False, default="user", server_default="user", index=True)
     created_at  = Column(DateTime, default=datetime.utcnow, index=True)
 
     user = relationship("User", back_populates="feedbacks")

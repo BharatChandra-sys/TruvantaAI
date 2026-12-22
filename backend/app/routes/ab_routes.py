@@ -20,7 +20,7 @@ import hashlib
 
 from database import get_db
 from app.models import ABTest, ABTestAssignment, ABTestEvent, User
-from app.auth import get_current_user, get_optional_user as get_current_user_optional
+from app.auth import get_current_user, require_admin, get_optional_user as get_current_user_optional
 from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
@@ -112,7 +112,7 @@ def _assign_variant(test: ABTest, session_key: str) -> str:
 def create_test(
     test: ABTestCreate,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
 ):
     """
     Create a new A/B test (admin only).
@@ -163,7 +163,7 @@ def create_test(
 def list_tests(
     status: Optional[str] = Query(None, pattern="^(draft|active|paused|completed)$"),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
 ):
     """
     List all A/B tests (admin only).
@@ -197,7 +197,7 @@ def update_test(
     test_id: int,
     update: ABTestUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
 ):
     """
     Update A/B test configuration (admin only).
@@ -364,7 +364,7 @@ def track_event(
 def get_results(
     test_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
 ):
     """
     Get A/B test results and metrics (admin only).
@@ -420,7 +420,7 @@ def get_results(
 def delete_test(
     test_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_admin),
 ):
     """
     Delete an A/B test (admin only).
