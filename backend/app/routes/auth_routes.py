@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr, field_validator
 from datetime import datetime, timedelta
+import hmac
 import logging
 
 from database import get_db
@@ -14,6 +15,10 @@ from app.auth import hash_password, verify_password, create_token, verify_google
 from app.email_utils import generate_otp, send_otp_email
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+# Password reset: codes an email may request per hour, and wrong guesses one code allows.
+CODES_PER_HOUR = 5
+MAX_CODE_GUESSES = 5
 logger = logging.getLogger(__name__)
 
 
@@ -131,14 +136,16 @@ def forgot_password(req: ForgotPasswordRequest, db: Session = Depends(get_db)):
         # Don't reveal if email exists
         return {"message": "If that email exists, a code was sent."}
 
-    # Rate limit: max 5 unused OTP requests per 5 minutes (only count unused to avoid blocking after success)
-    window_start = datetime.utcnow() - timedelta(minutes=5)
+    # At most CODES_PER_HOUR codes per email per hour. Every code counts, used
+    # or not: each new request marks the earlier ones used, so counting only
+    # unused codes (as this once did) never reached the limit, and an attacker
+    # could keep asking for fresh codes to guess against.
+    window_start = datetime.utcnow() - timedelta(hours=1)
     recent_count = db.query(PasswordResetOTP).filter(
         PasswordResetOTP.email == req.email,
-        PasswordResetOTP.used == False,
         PasswordResetOTP.created_at >= window_start,
     ).count()
-    if recent_count >= 5:
+    if recent_count >= CODES_PER_HOUR:
         raise HTTPException(status_code=429, detail="Too many requests. Please wait a few minutes before trying again.")
 
     # Invalidate old unused OTPs for this email
@@ -181,24 +188,23 @@ def reset_password(req: VerifyOTPRequest, db: Session = Depends(get_db)):
     if len(req.new_password) < 6:
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
 
-    # Rate limit OTP verification attempts — max 5 per email per 15 min
-    window_start = datetime.utcnow() - timedelta(minutes=15)
-    recent_failures = db.query(PasswordResetOTP).filter(
-        PasswordResetOTP.email == req.email,
-        PasswordResetOTP.used == False,
-        PasswordResetOTP.created_at >= window_start,
-    ).count()
-    if recent_failures > 5:
-        raise HTTPException(status_code=429, detail="Too many attempts. Please request a new code.")
-
+    # Guesses are limited per code, not per IP (an IP is easy to change): after
+    # MAX_CODE_GUESSES wrong answers the code is dead and a new one is needed.
+    # With CODES_PER_HOUR codes an hour that is at most 25 guesses an hour
+    # against a million possible codes.
     record = db.query(PasswordResetOTP).filter(
         PasswordResetOTP.email == req.email,
-        PasswordResetOTP.otp == req.otp,
         PasswordResetOTP.used == False,
         PasswordResetOTP.expires_at > datetime.utcnow(),
-    ).first()
+    ).order_by(PasswordResetOTP.created_at.desc()).first()
 
     if not record:
+        raise HTTPException(status_code=400, detail="Invalid or expired code")
+    if (record.failed_attempts or 0) >= MAX_CODE_GUESSES:
+        raise HTTPException(status_code=429, detail="Too many wrong codes. Please request a new code.")
+    if not hmac.compare_digest(str(record.otp), str(req.otp or "")):
+        record.failed_attempts = (record.failed_attempts or 0) + 1
+        db.commit()
         raise HTTPException(status_code=400, detail="Invalid or expired code")
 
     user = db.query(User).filter(User.email == req.email).first()

@@ -12,6 +12,8 @@ Security + observability middleware.
 - Structured request logging (method, path, status, duration, request_id)
 """
 import hashlib
+import ipaddress
+import os
 import time
 import uuid
 import logging
@@ -93,9 +95,85 @@ def _caller(request: Request, path: str) -> str:
     return _client_ip(request)
 
 
+# ── Client IP behind proxies ─────────────────────────────────
+# X-Forwarded-For is a list the client starts and each proxy appends to, so
+# only the entries our own proxies added can be believed. Read it from the
+# right, skip addresses that belong to a proxy, and the first one left is the
+# client. The header is only used at all when the connection itself comes
+# from a proxy; a direct caller's header is ignored. Taking the leftmost entry
+# (as this used to) let anyone pick their own IP and dodge every per-IP limit.
+#
+# Proxies: private and loopback networks (Render's load balancer) and
+# Cloudflare's published ranges (https://www.cloudflare.com/ips, fetched
+# 2026-12-22), which Render uses in front of services. TRUSTED_PROXY_CIDRS
+# adds more, comma-separated.
+_CLOUDFLARE = (
+    "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+    "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+    "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+    "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+    "2a06:98c0::/29", "2c0f:f248::/32",
+)
+_PROXY_NETS = tuple(
+    ipaddress.ip_network(c.strip(), strict=False)
+    for c in (*_CLOUDFLARE, *os.getenv("TRUSTED_PROXY_CIDRS", "").split(","))
+    if c.strip()
+)
+
+
+def _parse_ip(value: str):
+    value = (value or "").strip().strip('"')
+    if value.startswith("[") and "]" in value:            # [v6]:port
+        value = value[1:value.index("]")]
+    elif value.count(":") == 1:                             # v4:port
+        value = value.split(":", 1)[0]
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def _is_proxy(ip) -> bool:
+    if ip is None:
+        return False
+    if getattr(ip, "ipv4_mapped", None):
+        ip = ip.ipv4_mapped
+    return ip.is_private or ip.is_loopback or ip.is_link_local or any(ip in net for net in _PROXY_NETS)
+
+
+_ip_shape_logged = False
+
+
+def _log_ip_shape_once(peer_is_proxy: bool, hops: list, chosen) -> None:
+    """One line per process describing the proxy chain (no addresses), so a
+    deploy can confirm the client IP is read from the right place. If it says
+    peer=public with a forwarded header, add the load balancer's range to
+    TRUSTED_PROXY_CIDRS."""
+    global _ip_shape_logged
+    if _ip_shape_logged or not hops:
+        return
+    _ip_shape_logged = True
+    kinds = ["proxy" if _is_proxy(_parse_ip(h)) else ("client" if _parse_ip(h) else "junk") for h in hops]
+    logger.info("client-ip: peer=%s, X-Forwarded-For has %d entries %s, using %s",
+                "proxy" if peer_is_proxy else "public", len(hops), kinds,
+                "the peer" if chosen is None else f"entry {chosen + 1} from the right")
+
+
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    return forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+    peer = request.client.host if request.client else ""
+    hops = [h for h in request.headers.get("X-Forwarded-For", "").split(",") if h.strip()]
+    if not _is_proxy(_parse_ip(peer)):
+        _log_ip_shape_once(False, hops, None)
+        return peer or "unknown"                            # direct caller: its header could say anything
+    for n, hop in enumerate(reversed(hops)):
+        ip = _parse_ip(hop)
+        if ip is None:
+            break                                           # junk: nothing to its left can be trusted
+        if not _is_proxy(ip):
+            _log_ip_shape_once(True, hops, n)
+            return str(ip)
+    _log_ip_shape_once(True, hops, None)
+    return peer or "unknown"
 
 
 class SecurityMiddleware(BaseHTTPMiddleware):

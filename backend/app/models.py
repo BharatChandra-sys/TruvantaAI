@@ -73,6 +73,8 @@ class PasswordResetOTP(Base):
     expires_at = Column(DateTime, nullable=False, index=True)
     used       = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
+    # Wrong guesses against this code; at MAX_CODE_GUESSES it stops working.
+    failed_attempts = Column(Integer, default=0, server_default="0", nullable=False)
 
 
 class ChatSession(Base):
