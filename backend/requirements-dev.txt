@@ -1,3 +1,5 @@
 # Everything the server needs, plus what tests and CI need.
 -r requirements.txt
 pytest==8.3.5
+pytest-cov==6.0.0
+ruff==0.8.6

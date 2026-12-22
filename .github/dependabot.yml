@@ -1,0 +1,39 @@
+# Weekly dependency update PRs. Minor and patch bumps are grouped into one PR
+# per ecosystem; major versions come as their own PRs so each can be read.
+# CI (including dependency review) runs on every one of them.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'chore(ci)'
+
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: 'chore(deps)'
+
+  - package-ecosystem: npm
+    directory: /factcheckai-website
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      website-minor:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: 'chore(deps)'

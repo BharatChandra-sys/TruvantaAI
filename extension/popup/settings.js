@@ -1,7 +1,7 @@
 // Copyright 2027 Bodapati Bharat Chandra. All rights reserved.
 // Licensed under the Apache License, Version 2.0
 // SPDX-License-Identifier: Apache-2.0
-// Project: TruvantaAI — https://github.com/BharatChandra-sys/fake-news-extension
+// Project: TruvantaAI â€” https://github.com/BharatChandra-sys/fake-news-extension
 const PREF_KEYS = ["pref_autocheck", "pref_scores"];
 
 chrome.storage.local.get(["token", "user", ...PREF_KEYS], d => {

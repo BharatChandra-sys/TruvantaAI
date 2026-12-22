@@ -1,13 +1,25 @@
 name: CI
 
 # Runs on every push to main and every pull request.
-# Deploys are gated on this: Render deploys the backend only after these checks
-# pass (autoDeployTrigger: checksPass in render.yaml); Vercel builds the website.
+#
+# Backend deploys happen here, not in Render: on a push to main, once every
+# blocking job passes, the `deploy` job calls Render's deploy hook for that
+# exact commit, waits until /health reports it, and smoke-tests production.
+# (render.yaml sets autoDeployTrigger: off, so nothing else deploys.) Vercel
+# builds the website from its own Git integration.
+#
+# Blocking jobs: backend, extension, website, secrets, workflows.
+# Report-only steps (they never fail the run): Postgres migrations, security
+# audit, website lint. Their results are in each run's summary page.
+#
+# Third-party actions are pinned to a full commit SHA (tag in the comment);
+# Dependabot keeps them current (.github/dependabot.yml).
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 # A newer push to the same branch cancels the run it replaces.
 concurrency:
@@ -17,45 +29,145 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  FORCE_COLOR: "1"
+
 jobs:
   backend:
-    name: Backend tests
+    name: Backend lint and tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: backend
+    env:
+      DATABASE_URL: sqlite:///./test.db
+      JWT_SECRET: ci-only-secret
+      SKIP_TRAIN_ON_STARTUP: "true"
+      REDIS_ENABLED: "false"
+      ENVIRONMENT: test
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.11'
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version   # same Python as production
           cache: pip
           cache-dependency-path: backend/requirements*.txt
 
       - name: Install dependencies
         run: pip install -r requirements-dev.txt
 
-      - name: Run tests
+      # Errors only: syntax errors and names that don't exist (a NameError at
+      # runtime). Style isn't enforced here.
+      - name: Lint (real errors only)
+        run: ruff check app database.py alembic training eval tests --select E9,F63,F7,F82 --output-format github
+
+      - name: Migration chain has one head
+        working-directory: .
+        run: python .github/scripts/check_migrations.py
+
+      - name: Tests with coverage
+        run: >
+          pytest tests -q
+          --cov=app --cov-report=term --cov-report=xml:coverage.xml
+          --junitxml=pytest-results.xml
+
+      - name: Summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import os, xml.etree.ElementTree as ET
+          print("## Backend")
+          if os.path.exists("pytest-results.xml"):
+              r = ET.parse("pytest-results.xml").getroot()
+              s = r if r.tag == "testsuite" else r.find("testsuite")
+              n, f, e, sk = (int(s.get(k, 0)) for k in ("tests", "failures", "errors", "skipped"))
+              print(f"- Tests: **{n - f - e - sk} passed**, {f} failed, {e} errors, {sk} skipped")
+          if os.path.exists("coverage.xml"):
+              rate = float(ET.parse("coverage.xml").getroot().get("line-rate", 0))
+              print(f"- Line coverage of `app/`: **{rate:.1%}**")
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: backend-test-results
+          path: |
+            backend/pytest-results.xml
+            backend/coverage.xml
+          retention-days: 14
+          if-no-files-found: ignore
+
+  migrations:
+    name: Migrations on Postgres + pgvector (report only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
         env:
-          DATABASE_URL: sqlite:///./test.db
-          JWT_SECRET: ci-only-secret
-          SKIP_TRAIN_ON_STARTUP: "true"
-          REDIS_ENABLED: "false"
-          ENVIRONMENT: test
-        run: pytest tests -q
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: truvanta
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ci" --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: postgresql://ci:ci@127.0.0.1:5432/truvanta
+      JWT_SECRET: ci-only-secret
+      SKIP_TRAIN_ON_STARTUP: "true"
+      REDIS_ENABLED: "false"
+      ENVIRONMENT: test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version
+          cache: pip
+          cache-dependency-path: backend/requirements*.txt
+
+      - run: pip install -r requirements.txt
+
+      # Report only until it has passed once on main; then remove
+      # continue-on-error so a migration that breaks Postgres blocks the deploy.
+      - name: alembic upgrade head, then down one and up again
+        id: migrate
+        continue-on-error: true
+        run: |
+          alembic upgrade head
+          alembic downgrade -1
+          alembic upgrade head
+          alembic current
+
+      - name: Summary
+        if: always()
+        env:
+          OUTCOME: ${{ steps.migrate.outcome }}
+        run: |
+          echo "## Postgres migrations (report only): $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
 
   extension:
     name: Extension checks
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
 
       - name: Syntax-check every script
         run: find extension -name '*.js' -not -path '*/node_modules/*' -print0 | xargs -0 -n1 node --check
@@ -66,6 +178,14 @@ jobs:
       - name: Production backend is selected
         run: grep -q 'USE_LOCAL_BACKEND = false' extension/env.js
 
+      - name: Files are UTF-8
+        run: python3 .github/scripts/check_utf8.py
+
+      - name: No keys or env files in the extension
+        run: |
+          found=$(git ls-files extension | grep -Ei '\.(pem|key|p12|crx)$|(^|/)\.env' || true)
+          if [ -n "$found" ]; then echo "::error::Secret-looking files tracked in extension/:"; echo "$found"; exit 1; fi
+
   website:
     name: Website types and lint
     runs-on: ubuntu-latest
@@ -74,42 +194,225 @@ jobs:
       run:
         working-directory: factcheckai-website
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
 
-      - run: npm install
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: factcheckai-website/package-lock.json
+
+      - name: Install (exactly the lockfile)
+        run: npm ci --no-audit --no-fund
+
       - run: npx tsc --noEmit
+
       # The site has existing lint errors (28 on 2026-11-12, mostly
-      # react-hooks/set-state-in-effect). Reported, not blocking, until they are fixed;
-      # then delete the continue-on-error line.
-      - run: npm run lint
+      # react-hooks/set-state-in-effect). Reported, not blocking, until they are
+      # fixed; then delete the continue-on-error line.
+      - name: Lint (report only)
+        run: npm run lint
         continue-on-error: true
 
+  secrets:
+    name: Secret scan (new commits)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GITLEAKS_VERSION: 8.30.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -sSfLO "$base/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz\$" "gitleaks_${GITLEAKS_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" gitleaks
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # Only the commits this push or PR adds, so history that predates the
+      # scan can't block. scheduled.yml scans the full history weekly.
+      - name: Scan the new commits
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then range="$PR_BASE..HEAD"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "$BEFORE" 2>/dev/null; then range="$BEFORE..HEAD"
+          else range="HEAD~1..HEAD"; fi
+          echo "Scanning $range"
+          gitleaks git . --log-opts="$range" --redact --no-banner --verbose
+
+  workflows:
+    name: Workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint (checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}"
+          curl -sSfLO "$base/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -sSfLO "$base/actionlint_${ACTIONLINT_VERSION}_checksums.txt"
+          grep " actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz\$" "actionlint_${ACTIONLINT_VERSION}_checksums.txt" | sha256sum -c -
+          tar -xzf "actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" actionlint
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/actionlint" -color
+
   security:
-    name: Security scan (report only)
+    name: Security audit (report only)
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Reports findings without failing the build; read the uploaded report.
-    continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: '3.11'
+          persist-credentials: false
 
-      - name: Bandit (code) and pip-audit (dependencies)
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: backend/.python-version
+
+      - name: Bandit (code), pip-audit and npm audit (dependencies)
         run: |
           pip install bandit pip-audit
           bandit -r backend/app -ll -f json -o bandit-report.json || true
           pip-audit -r backend/requirements.txt -f json -o pip-audit-report.json || true
+          (cd factcheckai-website && npm audit --omit=dev --json > ../npm-audit-report.json) || true
 
-      - uses: actions/upload-artifact@v4
+      - name: Summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, os
+          def load(p):
+              try:
+                  return json.load(open(p))
+              except Exception:
+                  return None
+          print("## Security audit (report only)")
+          b = load("bandit-report.json")
+          if b is not None:
+              sev = [r["issue_severity"] for r in b.get("results", [])]
+              print(f"- Bandit: {sev.count('HIGH')} high, {sev.count('MEDIUM')} medium")
+          p = load("pip-audit-report.json")
+          if p is not None:
+              vulns = [(d["name"], v["id"]) for d in p.get("dependencies", []) for v in d.get("vulns", [])]
+              print(f"- pip-audit: {len(vulns)} known vulnerabilities" + (": " + ", ".join(f"{n} {i}" for n, i in vulns[:10]) if vulns else ""))
+          n = load("npm-audit-report.json")
+          if n is not None:
+              meta = n.get("metadata", {}).get("vulnerabilities", {})
+              print(f"- npm audit (website, prod deps): {meta.get('critical', 0)} critical, {meta.get('high', 0)} high, {meta.get('moderate', 0)} moderate")
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
         with:
           name: security-report
           path: |
             bandit-report.json
             pip-audit-report.json
+            npm-audit-report.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Blocks a PR that adds a dependency with a known high or critical vulnerability.
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
+  # One check to require in branch protection instead of listing every job.
+  ci-passed:
+    name: CI passed
+    if: always()
+    needs: [backend, migrations, extension, website, secrets, workflows, security, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Every blocking job succeeded (or was skipped)
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if echo "$RESULTS" | grep -Eq '"(failure|cancelled)"'; then exit 1; fi
+
+  deploy:
+    name: Deploy backend to Render
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [ci-passed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment:
+      name: production
+      url: ${{ vars.BACKEND_URL || 'https://factcheckai-coq3.onrender.com' }}
+    # Never cancel a deploy halfway; a newer push deploys after this one.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      BACKEND_URL: ${{ vars.BACKEND_URL || 'https://factcheckai-coq3.onrender.com' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # RENDER_DEPLOY_HOOK_URL: Render dashboard → service → Settings → Deploy Hook.
+      # GitHub masks it in logs; never echo it.
+      - name: Trigger the deploy of this commit
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::error::Secret RENDER_DEPLOY_HOOK_URL is not set, so nothing was deployed. Add it under Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          code=$(curl -sS -o deploy.json -w '%{http_code}' -X POST "${HOOK}&ref=${GITHUB_SHA}")
+          case "$code" in
+            200) echo "Deploy started: $(python3 -c 'import json;print(json.load(open("deploy.json"))["deploy"]["id"])' 2>/dev/null || echo '(no id)')" ;;
+            202) echo "Another deploy is running; Render queued this one after it." ;;
+            *)   echo "::error::Render deploy hook answered HTTP $code"; exit 1 ;;
+          esac
+
+      # Render's free tier builds slowly; 25 minutes covers a cold build.
+      - name: Wait until the commit is live, then smoke-test
+        run: python3 .github/scripts/smoke_check.py "$BACKEND_URL" --commit "$GITHUB_SHA" --wait 1500
+
+      - name: Summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "## Deploy"
+            echo "- Backend: $BACKEND_URL"
+            echo "- Commit: \`${GITHUB_SHA:0:12}\`"
+            echo "- Result: $RESULT"
+            echo "- If it failed after the deploy started: read the deploy log in the Render dashboard and roll back there."
+          } >> "$GITHUB_STEP_SUMMARY"

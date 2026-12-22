@@ -65,6 +65,8 @@ def health():
     payload = {
         "status":  overall,
         "version": "2.0.0",
+        # Render sets RENDER_GIT_COMMIT; CI's deploy check waits until this matches the pushed commit.
+        "commit":  os.getenv("RENDER_GIT_COMMIT", "")[:12],
         "ts":      int(time.time()),
         "model":   mv,
         "checks": {

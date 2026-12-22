@@ -49,9 +49,10 @@ A Chrome MV3 extension that fact-checks selected text. It talks to a FastAPI bac
 - Tests: `cd backend && pytest tests -q` (CI env: `DATABASE_URL=sqlite:///./test.db JWT_SECRET=x SKIP_TRAIN_ON_STARTUP=true REDIS_ENABLED=false ENVIRONMENT=test`). Eval: `backend/eval/run_eval.py`.
 
 ## CI/CD (`.github/workflows/`)
-- `ci.yml` (push to main, PRs): backend pytest, extension checks (`node --check`, `.github/scripts/check-manifest.js`, `env.js` must have `USE_LOCAL_BACKEND = false`), website type-check (lint is report-only: 28 known errors), bandit + pip-audit report.
-- Backend deploy: Render, only after CI passes (`autoDeployTrigger: checksPass` in `render.yaml`). Website: Vercel Git integration.
-- `release.yml`: pushing tag `vX.Y.Z` (must equal the manifest version) builds the extension ZIP and creates a GitHub Release.
+- `ci.yml` (push to main, PRs). Blocking: backend (ruff errors-only lint, migration chain check, pytest + coverage), extension (`node --check`, `check-manifest.js`, `USE_LOCAL_BACKEND = false`, UTF-8, no key files), website (`npm ci`, tsc; lint report-only, 28 known errors), gitleaks on new commits, actionlint, dependency review on PRs. Report-only: Postgres+pgvector `alembic upgrade/downgrade`, bandit/pip-audit/npm audit. `CI passed` is the single job to require in branch protection.
+- Backend deploy: the `deploy` job in `ci.yml` (push to main, after `CI passed`) calls the Render deploy hook for that commit (secret `RENDER_DEPLOY_HOOK_URL`), waits until `/health` reports the commit (`RENDER_GIT_COMMIT`), then runs `.github/scripts/smoke_check.py`. `render.yaml` has `autoDeployTrigger: off`. Website: Vercel Git integration.
+- `codeql.yml` (Python + JS, weekly too); `scheduled.yml` (uptime smoke every 30 min, weekly full-history secret scan and pip-audit); `dependabot.yml` (weekly; actions are SHA-pinned).
+- `release.yml`: pushing tag `vX.Y.Z` (must equal the manifest version) builds the extension ZIP, refuses it if key or env files are inside, and publishes it with a SHA-256 file and a build-provenance attestation.
 
 ## Conventions / gotchas
 - Every source file starts with an Apache-2.0 copyright header ("Bodapati Bharat Chandra"). Keep it on new files.

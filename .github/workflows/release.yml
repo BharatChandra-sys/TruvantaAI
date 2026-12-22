@@ -2,28 +2,42 @@ name: Release extension
 
 # Push a tag that matches the manifest version to publish a release:
 #
-#   git tag v2.6.5 && git push origin v2.6.5
+#   git tag v2.6.6 && git push origin v2.6.6
 #
-# This checks the extension, builds the ZIP and attaches it to a GitHub Release.
+# This checks the extension, builds the ZIP, checks nothing secret is inside
+# it, and publishes a GitHub Release with the ZIP, a SHA-256 checksum, and a
+# signed build-provenance attestation. Anyone can verify a download with:
+#
+#   gh attestation verify truvanta-v2.6.6.zip -R BharatChandra-sys/TruvantaAI
 
 on:
   push:
     tags: ['v*.*.*']
 
 permissions:
-  contents: write   # create the release and upload the ZIP
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   release:
     name: Build and publish ZIP
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write        # create the release and upload the files
+      id-token: write        # sign the provenance attestation
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '20'
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
 
       - name: Syntax-check every script
         run: find extension -name '*.js' -print0 | xargs -0 -n1 node --check
@@ -34,17 +48,42 @@ jobs:
       - name: Production backend is selected
         run: grep -q 'USE_LOCAL_BACKEND = false' extension/env.js
 
+      - name: Files are UTF-8
+        run: python3 .github/scripts/check_utf8.py
+
       - name: Build ZIP
         run: |
           cd extension
           # Leave out build inputs and source artwork the extension never loads.
-          zip -r -q "../truvanta-${GITHUB_REF_NAME}.zip" . \
+          zip -r -q -X "../truvanta-${GITHUB_REF_NAME}.zip" . \
             -x 'tailwind.config.js' 'tailwind.input.css' \
                'logo.png' 'icons/logo.png' 'icons/truvanta-logo.png' \
                '*.DS_Store' '*/node_modules/*'
           ls -lh "../truvanta-${GITHUB_REF_NAME}.zip"
 
+      - name: Nothing secret in the ZIP
+        run: |
+          listing=$(unzip -Z1 "truvanta-${GITHUB_REF_NAME}.zip")
+          bad=$(echo "$listing" | grep -Ei '\.(pem|key|p12|crx)$|(^|/)\.env|(^|/)\.git/' || true)
+          if [ -n "$bad" ]; then echo "::error::Refusing to publish; secret-looking files in the ZIP:"; echo "$bad"; exit 1; fi
+          if unzip -p "truvanta-${GITHUB_REF_NAME}.zip" env.js | grep -q 'USE_LOCAL_BACKEND = true'; then
+            echo "::error::env.js in the ZIP points at the local backend"; exit 1
+          fi
+          echo "$listing" | wc -l | xargs echo "files in ZIP:"
+
+      - name: Checksum
+        run: sha256sum "truvanta-${GITHUB_REF_NAME}.zip" | tee "truvanta-${GITHUB_REF_NAME}.zip.sha256"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: truvanta-${{ github.ref_name }}.zip
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "truvanta-${GITHUB_REF_NAME}.zip" --title "TruvantaAI ${GITHUB_REF_NAME}" --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "truvanta-${GITHUB_REF_NAME}.zip" "truvanta-${GITHUB_REF_NAME}.zip.sha256" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "TruvantaAI ${GITHUB_REF_NAME}" --generate-notes --verify-tag
