@@ -349,7 +349,7 @@ def analyze_label_matrix(L_train: np.ndarray, lfs: List):
     return analysis
 
 
-def train_label_model(L_train: np.ndarray, n_epochs: int = 500) -> 'LabelModel':
+def train_label_model(L_train: np.ndarray, n_epochs: int = 500) -> 'LabelModel':  # noqa: F821 (only imported lazily in _get_snorkel)
     """
     Train Snorkel label model to denoise weak labels
     

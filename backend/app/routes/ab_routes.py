@@ -262,6 +262,7 @@ def get_assignments(
     
     # Batch-load ALL existing assignments for these tests in one query (eliminates N+1)
     test_ids = [t.id for t in active_tests]
+    session_key = _get_session_key(user)
     filter_clause = (
         ABTestAssignment.user_id == user.id
         if user

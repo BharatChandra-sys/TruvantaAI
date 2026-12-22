@@ -29,6 +29,8 @@ GROQ_URL      = "https://api.groq.com/openai/v1/chat/completions"
 MINIMAX_URL   = "https://api.minimax.io/v1/chat/completions"
 # OpenRouter — FREE tier with multiple models (Google Gemma 2 9B, Meta Llama 3.1 8B, etc)
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+# HuggingFace Inference API (Llama 3.2 3B Instruct, per _call_huggingface docstring)
+HUGGINGFACE_URL = "https://api-inference.huggingface.co/models/meta-llama/Llama-3.2-3B-Instruct"
 
 # ── Structured JSON prompt ────────────────────────────────────
 SYSTEM_PROMPT = """You are a professional fact-checker. Analyze the given claim and respond with ONLY a JSON object — no markdown, no extra text.
@@ -402,6 +404,7 @@ def _run_all_parallel(text: str):
     pending = set(futures)
     deadline = time.monotonic() + _ENSEMBLE_TIMEOUT_S
 
+    first_success_at = deadline
     while pending:
         now = time.monotonic()
         limit = deadline if not successes else min(deadline, first_success_at + _GRACE_AFTER_FIRST_S)
