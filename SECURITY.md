@@ -80,18 +80,12 @@ We perform regular security assessments:
 - **Penetration Testing**: Quarterly external security audits
 - **Code Review**: Security-focused code reviews
 - **Red Team Exercises**: Internal attack simulations
-- **Bug Bounty**: Community-driven vulnerability discovery
 
-### 🏆 Security Bug Bounty
+### 🤝 Responsible Disclosure Program
 
-We run a responsible disclosure program with the following rewards:
-
-| Severity | Reward Range | Examples |
-|----------|--------------|----------|
-| **Critical** | $1,000 - $5,000 | Remote code execution, full system compromise |
-| **High** | $500 - $1,000 | Authentication bypass, privilege escalation |
-| **Medium** | $100 - $500 | XSS, CSRF, information disclosure |
-| **Low** | $50 - $100 | Minor security improvements |
+TruvantaAI does not operate a paid programme. Submitting a report does not
+entitle you to payment or any other compensation. With your permission, we
+will credit valid reports publicly.
 
 #### Eligibility Requirements
 - Vulnerability affects a supported version
@@ -177,5 +171,5 @@ We commit to:
 
 ---
 
-**Last Updated**: January 2027  
+**Last Updated**: December 2026  
 **Next Review**: April 2027
