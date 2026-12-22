@@ -50,6 +50,31 @@ def conversation_context(history: list) -> list:
         used += len(content)
     return picked[::-1]
 
+_FOLLOWUP_OPENERS = re.compile(
+    r"^(?:why|how come|what about|and|but|so|then|also|wait|really|are you sure|explain|elaborate|"
+    r"tell me more|can you explain|could you explain|what does (?:that|this|it) mean|which (?:one|source|sources)|"
+    r"where (?:did|does) (?:that|this|it)|who (?:said|says|wrote)|is (?:that|this|it) (?:true|false|still))\b", re.I)
+_PRONOUN = re.compile(r"\b(?:it|that|this|they|them|those|these|he|she|its|their)\b", re.I)
+FOLLOWUP_WORDS = 14
+
+
+def is_followup(text: str, history: list) -> bool:
+    """A short message that only makes sense given the conversation so far
+    ("why?", "is that true for children?", "what about the second source?").
+    These are answered from the conversation, not fact-checked as a new claim.
+
+    Conservative on purpose: there must be an earlier assistant message, and the
+    text must be short and either open with a follow-up phrase or be a question
+    that points back with a pronoun. "This vaccine causes autism." is a claim, not a follow-up.
+    """
+    t = (text or "").strip()
+    if not t or len(t.split()) > FOLLOWUP_WORDS:
+        return False
+    if not any(isinstance(h, dict) and h.get("role") == "assistant" for h in (history or [])):
+        return False
+    return bool(_FOLLOWUP_OPENERS.match(t) or (t.endswith("?") and _PRONOUN.search(t)))
+
+
 CLAIM_DETECT_PROMPT = (
     "Classify the following input as either 'claim' or 'other'.\n"
     "A 'claim' is a statement that asserts something as true or false and can be fact-checked "

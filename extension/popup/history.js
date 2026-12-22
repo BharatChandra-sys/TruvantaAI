@@ -5,16 +5,28 @@
 // API is defined in config.js (loaded before this script)
 let token = null;
 let sessions = [];
+let view = "checks";            // "checks" (past fact-checks) or "chats" (conversations)
+let checkVerdict = "";
+let checks = { items: [], total: 0 };
+let searchTimer = null;
 
 function nav(page) { window.location.href = chrome.runtime.getURL(`popup/${page}`); }
 
 chrome.storage.local.get(["token"], async d => {
   if (!d.token) { nav("login.html"); return; }
   token = d.token;
-  await load();
+  setView("checks");
 });
 
 document.getElementById("clear-btn").addEventListener("click", clearAll);
+
+document.querySelectorAll(".vt").forEach(b => b.addEventListener("click", () => setView(b.dataset.view)));
+document.querySelectorAll(".vf").forEach(b => b.addEventListener("click", () => { checkVerdict = b.dataset.verdict; loadChecks(); }));
+document.getElementById("checks-q").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(loadChecks, 250);
+});
+document.getElementById("export-btn").addEventListener("click", exportChecks);
 
 // ── Navigation ────────────────────────────────────────────────
 document.getElementById("back-btn").addEventListener("click",    () => nav("popup.html"));
@@ -41,6 +53,7 @@ async function load() {
     }
     const data = await readJsonSafe(res) || {};
     sessions = Array.isArray(data) ? data : (data.sessions || []);
+    if (view !== "chats") return;                        // the user switched tabs while this loaded
     render();
   } catch(e) {
     list.innerHTML = `
@@ -130,4 +143,110 @@ async function clearAll() {
   sessions = [];
   chrome.storage.local.remove("currentSessionId");
   render();
+}
+
+
+// ── Past checks: search, filter, export ───────────────────────
+const VERDICT_LABEL = {
+  real:      { text: "True",      color: "var(--real)" },
+  fake:      { text: "False",     color: "var(--fake)" },
+  uncertain: { text: "Uncertain", color: "var(--warn)" },
+};
+
+function setView(next) {
+  view = next;
+  document.querySelectorAll(".vt").forEach(b => {
+    const on = b.dataset.view === view;
+    b.style.background = on ? "var(--a-dim)" : "none";
+    b.style.color = on ? "var(--accent)" : "var(--t3)";
+    b.style.borderColor = on ? "var(--a-bdr)" : "transparent";
+    b.setAttribute("aria-selected", String(on));
+  });
+  document.getElementById("checks-controls").hidden = view !== "checks";
+  document.getElementById("clear-btn").hidden = view !== "chats";
+  if (view === "checks") loadChecks(); else load();
+}
+
+function checksParams() {
+  const p = new URLSearchParams();
+  const q = document.getElementById("checks-q").value.trim();
+  if (q) p.set("q", q);
+  if (checkVerdict) p.set("verdict", checkVerdict);
+  return p;
+}
+
+async function loadChecks() {
+  const list = document.getElementById("sessions-list");
+  document.querySelectorAll(".vf").forEach(b => {
+    const on = b.dataset.verdict === checkVerdict;
+    b.style.background = on ? "var(--a-dim)" : "none";
+    b.style.borderColor = on ? "var(--a-bdr)" : "";
+  });
+  try {
+    const res = await apiFetch(`/history/checks?${checksParams()}`, {
+      headers: buildHeaders({ Authorization: `Bearer ${token}` })
+    });
+    if (res.status === 401) { nav("login.html"); return; }
+    if (!res.ok) throw new Error(`Server error ${res.status}`);
+    if (view !== "checks") return;                       // the user switched tabs while this loaded
+    checks = (await readJsonSafe(res)) || { items: [], total: 0 };
+    renderChecks();
+  } catch (e) {
+    if (view !== "checks") return;
+    list.innerHTML = `<div style="text-align:center;padding:40px 16px;font-size:12px;color:var(--t3)">Could not load your checks. The backend may be waking up; try again in a moment.</div>`;
+  }
+}
+
+function renderChecks() {
+  const list = document.getElementById("sessions-list");
+  list.innerHTML = "";
+  if (!checks.items.length) {
+    const filtered = checkVerdict || document.getElementById("checks-q").value.trim();
+    list.innerHTML = `<div style="text-align:center;padding:40px 16px;font-size:12px;color:var(--t3)">${
+      filtered ? "No checks match." : "No checks yet. Highlight a sentence on any page and press Check."}</div>`;
+    return;
+  }
+  checks.items.forEach(c => {
+    const v = VERDICT_LABEL[c.verdict] || VERDICT_LABEL.uncertain;
+    const when = c.checked_at ? new Date(c.checked_at + (c.checked_at.endsWith("Z") ? "" : "Z")).toLocaleDateString() : "";
+    const pct = c.confidence == null ? "" : ` · ${Math.round(c.confidence * 100)}%`;
+    const row = document.createElement("div");
+    row.className = "list-item";
+    row.innerHTML = `
+      <div class="list-item-title" style="white-space:normal">${esc(c.claim)}</div>
+      <div class="list-item-meta"><span style="color:${v.color};font-weight:600">${v.text}</span>${pct} · ${when}</div>`;
+    list.appendChild(row);
+  });
+  if (checks.total > checks.items.length) {
+    const more = document.createElement("div");
+    more.style.cssText = "text-align:center;padding:12px 0;font-size:11px;color:var(--t3)";
+    more.textContent = `Showing the latest ${checks.items.length} of ${checks.total}. Export to get them all.`;
+    list.appendChild(more);
+  }
+}
+
+async function exportChecks() {
+  const btn = document.getElementById("export-btn");
+  const label = btn.textContent;
+  btn.disabled = true;
+  try {
+    const res = await apiFetch(`/history/checks/export?${checksParams()}`, {
+      headers: buildHeaders({ Authorization: `Bearer ${token}` })
+    });
+    if (res.status === 401) { nav("login.html"); return; }
+    if (!res.ok) throw new Error(`Server error ${res.status}`);
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "truvanta-checks.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  } catch (e) {
+    btn.textContent = "Export failed";
+    setTimeout(() => { btn.textContent = label; }, 1800);
+  } finally {
+    btn.disabled = false;
+  }
 }

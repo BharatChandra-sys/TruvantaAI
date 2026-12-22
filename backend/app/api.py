@@ -19,7 +19,7 @@ from app.schemas import MessageRequest, MessageResponse
 from app.analysis.ml import run_ml_analysis
 from app.analysis.ai import run_ai_analysis
 from app.analysis.evidence import fetch_evidence
-from app.analysis.chat import is_claim, run_chat, conversation_context
+from app.analysis.chat import is_claim, is_followup, run_chat, conversation_context
 from app.analysis.manipulation import analyze_manipulation
 from app.analysis.claim_extractor import extract_claims
 from app.analysis.drift import record as record_drift
@@ -358,7 +358,9 @@ def message(
         db_msgs = db.query(ChatMessage).filter(
             ChatMessage.session_id == session_id
         ).order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(12).all()
-        history = [{"role": m.role, "content": _history_content(m)} for m in reversed(db_msgs)]
+        # Same context window as every other path: newest messages win, long ones are cut.
+        history = conversation_context(
+            [{"role": m.role, "content": _history_content(m)} for m in reversed(db_msgs)])
     else:
         history = client_history
 
@@ -389,7 +391,7 @@ def message(
             if session_id:
                 save_message(db, session_id, "assistant", reply)
             return {"is_claim": False, "session_id": session_id, "reply": reply}
-    elif not req.check and not is_claim(text):
+    elif not req.check and (is_followup(text, history) or not is_claim(text)):
         reply = run_chat(text, history)
         if session_id:
             save_message(db, session_id, "assistant", reply)

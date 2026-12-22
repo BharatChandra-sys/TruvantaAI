@@ -553,6 +553,7 @@
           </form>
           <div class="links">
             <button class="link" data-action="open">Open full report ${ICONS.chevron}</button>
+            <button class="link" data-action="cite" title="Copy the claim, verdict and sources">Copy citation</button>
             <span class="hint">Esc to close</span>
           </div>
         </div>
@@ -576,6 +577,15 @@
 
     node.querySelector('[data-action="close"]').addEventListener("click", () => closeCard());
     node.querySelector('[data-action="open"]').addEventListener("click", () => openFullReport(text));
+    node.querySelector('[data-action="cite"]').addEventListener("click", e => {
+      const cite = buildCitation(text, card?.lastData);
+      if (!cite) { showToast("Nothing to cite yet"); return; }
+      navigator.clipboard.writeText(cite).then(() => {
+        const b = e.currentTarget, label = b.textContent;
+        b.textContent = "Copied";
+        setTimeout(() => { b.textContent = label; }, 1200);
+      }, () => showToast("Couldn’t copy"));
+    });
     const form = node.querySelector(".ask");
     const input = form.querySelector("input");
     const send = form.querySelector(".send");
@@ -756,10 +766,58 @@
     return node;
   }
 
+  // What "Analyze this page" works from. An article gives its headline and opening
+  // paragraphs; a front page or feed (Google News, a home page) gives its headlines to
+  // choose from, because checking a whole feed as one claim means nothing.
+  function extractPageForAnalysis() {
+    const clean = s => (s || "").replace(/\s+/g, " ").trim();
+    const visible = n => n.getClientRects().length > 0;
+    const title = clean(document.querySelector('meta[property="og:title"]')?.content || document.title);
+    const base = { title, url: location.href };
+
+    const paras = [...document.querySelectorAll("article p, main p, [role='main'] p, p")]
+      .filter(visible).map(p => clean(p.innerText)).filter(t => t.length >= 60);
+    const unique = [...new Set(paras)];
+    if (unique.length >= 3 && unique.join(" ").length >= 600) {
+      const lead = unique.slice(0, 3).join(" ");
+      return { ...base, kind: "article", text: clean(`${title}. ${lead}`).slice(0, 1200) };
+    }
+
+    const seen = new Set();
+    const headlines = [];
+    for (const n of document.querySelectorAll("h1, h2, h3, h4, [role='heading'], article a, a[href] h3")) {
+      if (!visible(n)) continue;
+      const t = clean(n.innerText || n.textContent);
+      if (t.length < 30 || t.length > 220 || t.split(" ").length < 5 || seen.has(t)) continue;
+      seen.add(t);
+      headlines.push(t);
+      if (headlines.length >= 8) break;
+    }
+    if (headlines.length >= 2) return { ...base, kind: "headlines", headlines };
+    return { ...base, kind: "none" };
+  }
+
+  // The claim, what Truvanta found and the sources, as plain text to paste elsewhere.
+  function buildCitation(claim, data) {
+    if (!data || data.is_claim === false) return "";
+    const v = VERDICT[String(data.verdict || "").toLowerCase()] || { label: "Uncertain" };
+    const pct = Math.max(0, Math.min(100, Math.round((Number(data.confidence) || 0) * 100)));
+    const lines = [`“${claim.trim()}”`, `Verdict: ${v.label} (${pct}% confidence), checked with TruvantaAI on ${new Date().toISOString().slice(0, 10)}.`];
+    const sources = data.basis === "knowledge" ? [] : collectSources(data).slice(0, 5);
+    if (sources.length) {
+      lines.push("Sources:");
+      sources.forEach((s, i) => lines.push(`${i + 1}. ${s.name || s.domain} (${s.domain}) ${s.url}`));
+    } else {
+      lines.push("No sources were found; this answer is from established knowledge.");
+    }
+    return lines.join("\n");
+  }
+
   function renderResult(data) {
     const box = resultEl();
     if (!box || !card) return;
     clearTimers();
+    card.lastData = data;
     box.innerHTML = "";
     const summaryText = data.explanation || data.reply || "";
     let step = 0;
@@ -820,7 +878,7 @@
       }
       if (fromKnowledge && !unread) {
         box.appendChild(stagger(el("p", "basis", "No sources found for this claim. This answer is from established knowledge, so confidence is capped at 70%. Check recent claims elsewhere."), step++));
-        card.history.push({ role: "assistant", content: summaryText });
+        card.history.push({ role: "assistant", content: `[Fact-check result: ${v.label}, ${pct}% confidence] ${summaryText}` });
         showFoot();
         return;
       }
@@ -840,7 +898,7 @@
         list.appendChild(stagger(el("p", "empty", "No sources were returned for this check."), step++));
       }
       box.appendChild(list);
-      card.history.push({ role: "assistant", content: summaryText });
+      card.history.push({ role: "assistant", content: `[Fact-check result: ${v.label}, ${pct}% confidence] ${summaryText}` });
       showFoot();
       return;
     }
@@ -1241,6 +1299,10 @@
   // Right-click "TruthScan with TruvantaAI" and Ctrl+Shift+U open the card in place.
   try {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+      if (msg?.type === "TRUVANTA_PAGE_INFO") {
+        try { sendResponse(extractPageForAnalysis()); } catch { sendResponse({ kind: "none" }); }
+        return false;
+      }
       if (msg?.type !== "TRUVANTA_CHECK") return false;
       const text = (msg.text || window.getSelection().toString()).trim();
       if (!text) {

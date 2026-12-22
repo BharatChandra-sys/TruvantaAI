@@ -2,17 +2,80 @@
 # Licensed under the Apache License, Version 2.0
 # SPDX-License-Identifier: Apache-2.0
 # Project: FactCheckAI � https://github.com/BharatChandra-sys/fake-news-extension
+import csv
+import io
 import json
 from datetime import datetime
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Optional
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from typing import List
 
 from database import get_db
-from app.models import User, ChatSession, ChatMessage
+from app.models import User, ChatSession, ChatMessage, ClaimRecord
 from app.auth import get_current_user
 
 router = APIRouter(prefix="/history", tags=["history"])
+
+
+# ── Past checks: search, filter, export ──────────────────────
+
+_VERDICTS = "^(real|fake|uncertain)$"
+
+
+def _checks_query(db: Session, user: User, q: Optional[str], verdict: Optional[str]):
+    query = db.query(ClaimRecord).filter(ClaimRecord.user_id == user.id)
+    if verdict:
+        query = query.filter(ClaimRecord.verdict == verdict)
+    if q and q.strip():
+        like = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        query = query.filter(ClaimRecord.claim_text.ilike(f"%{like}%", escape="\\"))
+    return query.order_by(ClaimRecord.created_at.desc())
+
+
+@router.get("/checks")
+def list_checks(
+    q: Optional[str] = Query(None, max_length=100),
+    verdict: Optional[str] = Query(None, pattern=_VERDICTS),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The signed-in user's own past checks, newest first, optionally searched and filtered by verdict."""
+    query = _checks_query(db, user, q, verdict)
+    rows = query.offset(offset).limit(limit).all()
+    return {
+        "items": [{"id": r.id, "claim": r.claim_text, "verdict": r.verdict,
+                   "confidence": r.confidence, "checked_at": r.created_at.isoformat() if r.created_at else None}
+                  for r in rows],
+        "total": query.count(), "limit": limit, "offset": offset,
+    }
+
+
+def _csv_cell(value) -> str:
+    """A spreadsheet runs a cell that starts with = + - or @ as a formula, so quote those."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+@router.get("/checks/export")
+def export_checks(
+    q: Optional[str] = Query(None, max_length=100),
+    verdict: Optional[str] = Query(None, pattern=_VERDICTS),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The same list as /history/checks as a CSV file (at most 5,000 rows)."""
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["checked_at", "verdict", "confidence", "claim"])
+    for r in _checks_query(db, user, q, verdict).limit(5000):
+        writer.writerow([r.created_at.isoformat() if r.created_at else "", r.verdict,
+                         "" if r.confidence is None else round(r.confidence, 3), _csv_cell(r.claim_text)])
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": 'attachment; filename="truvanta-checks.csv"'})
 
 
 # ── Sessions ─────────────────────────────────────────────────

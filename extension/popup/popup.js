@@ -348,34 +348,77 @@ function setInput(text) {
 }
 
 async function analyzeCurrentPage() {
-  // Get the active tab and extract its text via content script
+  // Ask the content script on the active tab to read the page. The manifest
+  // has no "scripting" permission, so the content script does the reading.
+  let tab;
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab || !tab.id) {
-      addChatReply("Couldn't access the current tab. Try pasting the text manually.");
-      return;
+    // In the side panel the current window is the browser window. When the
+    // popup runs as its own window, use the active tab of a normal window.
+    const own = location.origin;
+    const isPage = t => t && t.id && !(t.url || "").startsWith(own);
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!isPage(tab)) {
+      const tabs = await chrome.tabs.query({ active: true, windowType: "normal" });
+      tab = tabs.find(isPage) || null;
     }
-    // Inject a one-shot script to grab visible text
-    const results = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: () => {
-        // Grab main article text, fallback to body
-        const article = document.querySelector("article, main, [role='main']");
-        const el = article || document.body;
-        return el.innerText.replace(/\s+/g, " ").trim().slice(0, 1200);
-      }
-    });
-    const pageText = results?.[0]?.result;
-    if (!pageText || pageText.length < 30) {
-      addChatReply("Couldn't extract enough text from this page. Try pasting the claim manually.");
-      return;
-    }
-    inputText.value = pageText;
+  } catch { tab = null; }
+  if (!tab || !tab.id) {
+    addChatReply("I couldn't reach the current tab. Paste the claim here and I'll check it.");
+    return;
+  }
+  let info = null;
+  try {
+    info = await chrome.tabs.sendMessage(tab.id, { type: "TRUVANTA_PAGE_INFO" });
+  } catch {
+    info = null;
+  }
+  if (!info) {
+    addChatReply("I can't read this tab. Chrome blocks extensions on its own pages and the Web Store, and tabs opened before Truvanta was installed need a refresh. Reload the page and try again, or paste the claim here.");
+    return;
+  }
+  if (info.kind === "article" && info.text && info.text.length >= 30) {
+    inputText.value = info.text;
     autoResize();
     send();
-  } catch (err) {
-    addChatReply("Page analysis isn't available here. Try on a news article page.");
+    return;
   }
+  if (info.kind === "headlines" && Array.isArray(info.headlines) && info.headlines.length) {
+    showHeadlinePicker(info.headlines);
+    return;
+  }
+  addChatReply("I didn't find an article on this page. Highlight a sentence and press **Check**, or paste the claim here.");
+}
+
+// A list page (news front page, feed): let the user pick which headline to check.
+function showHeadlinePicker(headlines) {
+  const row = document.createElement("div");
+  row.className = "bot-row";
+  const avatar = document.createElement("div");
+  avatar.className = "bot-avatar";
+  avatar.innerHTML = `<span class="material-symbols-outlined">smart_toy</span>`;
+  const bubble = document.createElement("div");
+  bubble.className = "bot-bubble";
+  const intro = document.createElement("p");
+  intro.textContent = "This page is a list of stories. Pick a headline to fact-check:";
+  bubble.appendChild(intro);
+  const list = document.createElement("div");
+  list.className = "welcome-chips";
+  headlines.slice(0, 8).forEach(h => {
+    const b = document.createElement("button");
+    b.className = "welcome-chip";
+    b.textContent = h;
+    b.addEventListener("click", () => {
+      inputText.value = h;
+      autoResize();
+      send();
+    });
+    list.appendChild(b);
+  });
+  bubble.appendChild(list);
+  row.appendChild(avatar);
+  row.appendChild(bubble);
+  chatContainer.appendChild(row);
+  scrollBottom();
 }
 
 const escapeHtml = s => String(s)
@@ -1301,6 +1344,12 @@ async function send() {
     const normalized = normalizeMessageResponse(data || {});
     if (normalized.is_claim) {
       addFactCard(normalized);
+      // Keep the verdict in the context so follow-ups ("why?", "source?") know what was checked.
+      const label = (normalized.verdict || "uncertain").toLowerCase();
+      const pct = Math.round((normalized.confidence || 0) * 100);
+      history.push({ role: "user", content: text });
+      history.push({ role: "assistant", content: `[Fact-check result: ${label}, ${pct}% confidence] ${normalized.explanation || normalized.reply || ""}`.trim() });
+      if (history.length > 20) history = history.slice(-20);
     } else {
       addChatReply(normalized.reply || "");
       history.push({ role: "user", content: text });
